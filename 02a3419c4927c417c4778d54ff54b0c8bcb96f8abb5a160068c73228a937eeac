@@ -1,0 +1,31 @@
+main.go
+  bb049093d19ba347 111-114
+proxy_test.go
+  bb049093d19ba347 157-270,354,364
+stream.go
+  bb049093d19ba347 21-24,44,47,75-147,170-173,202
+convert.go
+  bb049093d19ba347 35,187,190-191,206-208,259-261,312-315,327-330
+README.md
+  bb049093d19ba347 3,5,7,10,13-23,26,29-30,32-36,42,45-59,61,63,65-68,75,78
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.1.20",
+  "base_commit_sha": "02a3419c4927c417c4778d54ff54b0c8bcb96f8abb5a160068c73228a937eeac",
+  "prompts": {
+    "bb049093d19ba347": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "70c66368-1f55-474d-9f16-99838b05754c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "TsinHzl <tsinhzl@icloud.com>",
+      "messages": [],
+      "total_additions": 284,
+      "total_deletions": 46,
+      "accepted_lines": 271,
+      "overriden_lines": 0
+    }
+  }
+}
