@@ -1,2 +1,5 @@
 /app/config.json
 /app/.config.json.*
+/antdigital2cc
+/antdigital2cc.log
+/.antdigital2cc.*/

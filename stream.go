@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -41,7 +42,7 @@ func (s *events) emit(kind string, data obj) {
 	}
 }
 
-func stream(w http.ResponseWriter, r io.Reader, model string, preview bool) {
+func stream(ctx context.Context, w http.ResponseWriter, r io.Reader, model string, preview bool) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	s := events{w: w, preview: preview, calls: map[int]*fragments{}}
@@ -68,6 +69,14 @@ func stream(w http.ResponseWriter, r io.Reader, model string, preview bool) {
 			break
 		}
 	}
+	if ctx.Err() != nil {
+		return
+	}
+	if !s.started {
+		w.Header().Del("Cache-Control")
+		fail(w, 502, "MaaS 流中断或格式无效")
+		return
+	}
 	log.Printf("流式响应中断：读取失败=%t 写入失败=%t", sc.Err() != nil, s.failed)
 	s.emit("error", obj{"error": obj{"type": "api_error", "message": "MaaS 流中断或格式无效"}})
 }
@@ -85,6 +94,9 @@ func (s *events) thinkingPreview(value string) string {
 	lineStart := s.buffer.Len() == 0 || strings.HasSuffix(s.buffer.String(), "\n")
 	s.buffer.WriteString(value)
 	for _, ch := range value {
+		if (ch < ' ' && ch != '\n' && ch != '\t') || (ch >= 0x7f && ch <= 0x9f) {
+			continue
+		}
 		if ch == '\n' {
 			if !lineStart {
 				out.WriteString(thinkingReset)
@@ -159,6 +171,12 @@ func (s *events) chunk(data, model string) error {
 	if s.finish != "" {
 		return invalid
 	}
+	d := c.Choices[0].Delta
+	for _, part := range d.Calls {
+		if part.Index == nil || *part.Index < 0 {
+			return invalid
+		}
+	}
 	if !s.started {
 		if c.ID == "" {
 			return invalid
@@ -166,20 +184,20 @@ func (s *events) chunk(data, model string) error {
 		s.started = true
 		s.emit("message_start", obj{"message": c.message(model)})
 	}
-	d := c.Choices[0].Delta
 	s.appendBlock("thinking", d.Reasoning)
 	s.appendBlock("text", d.Content)
 	if len(d.Calls) > 0 || c.Choices[0].Finish != "" {
 		s.closeBlock()
 	}
 	for _, part := range d.Calls {
-		if s.calls[part.Index] == nil {
-			s.calls[part.Index] = &fragments{}
+		i := *part.Index
+		if s.calls[i] == nil {
+			s.calls[i] = &fragments{}
 		}
-		c := s.calls[part.Index]
-		c.id.WriteString(part.ID)
-		c.name.WriteString(part.Function.Name)
-		c.args.WriteString(part.Function.Arguments)
+		frag := s.calls[i]
+		frag.id.WriteString(part.ID)
+		frag.name.WriteString(part.Function.Name)
+		frag.args.WriteString(part.Function.Arguments)
 	}
 	s.finish = c.Choices[0].Finish
 	return nil
@@ -200,6 +218,10 @@ func (s *events) end() error {
 		return err
 	}
 	index := s.index
+	if index == 0 && len(tools) == 0 {
+		s.emit("content_block_start", obj{"index": 0, "content_block": obj{"type": "text", "text": ""}})
+		s.emit("content_block_stop", obj{"index": 0})
+	}
 	for _, tool := range tools {
 		args := string(tool["input"].(json.RawMessage))
 		tool["input"] = obj{}

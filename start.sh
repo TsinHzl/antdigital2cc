@@ -8,8 +8,18 @@ command -v jq >/dev/null || { printf '未找到 jq，无法读写配置。\n' >&
 config=app/config.json
 saved='{}'
 save_keys=0
-if [[ -L app || ( -e app && ( ! -d app || ! -O app ) ) ||
-      -L $config || ( -e $config && ( ! -f $config || ! -O $config ) ) ]]; then
+if [[ -L app || ( -e app && ( ! -d app || ! -O app ) ) ]]; then
+    printf '配置目录不安全，已取消启动：app\n' >&2
+    exit 1
+fi
+if [[ -d app ]]; then
+    unsafe=$(find app -prune \( -perm -020 -o -perm -002 \) -print)
+    if [[ -n $unsafe ]]; then
+        printf '配置目录允许组或其他用户写入，已取消启动：app\n' >&2
+        exit 1
+    fi
+fi
+if [[ -L $config || ( -e $config && ( ! -f $config || ! -O $config ) ) ]]; then
     printf '配置路径不安全，已取消启动：%s\n' "$config" >&2
     exit 1
 fi
@@ -32,7 +42,7 @@ PROXY_API_KEY=${PROXY_API_KEY:-$saved_proxy}
 read_key() {
     local name=$1 prompt=$2 other=${3:-} value
     value=${!name:-}
-    while [[ -z $value || $value == *[[:space:]]* || $value == "$other" ]]; do
+    while [[ -z $value || $value == *[[:space:][:cntrl:]]* || $value == "$other" ]]; do
         if [[ ! -t 0 ]]; then
             printf '当前不是交互终端，请预先设置有效且不同的 MAAS_API_KEY 和 PROXY_API_KEY。\n' >&2
             exit 1
@@ -53,8 +63,8 @@ read_key() {
             PROXY_API_KEY) saved_proxy=$value ;;
         esac
         printf '\n' >&2
-        if [[ -z $value || $value == *[[:space:]]* ]]; then
-            printf '密钥不能为空或包含空白字符，请重新输入。\n' >&2
+        if [[ -z $value || $value == *[[:space:][:cntrl:]]* ]]; then
+            printf '密钥不能为空或包含空白、控制字符，请重新输入。\n' >&2
         fi
     done
     printf -v "$name" '%s' "$value"

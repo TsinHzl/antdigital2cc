@@ -118,9 +118,19 @@ func (in request) tools(out obj) error {
 		case "auto", "none":
 			out["tool_choice"] = c.Type
 		case "any":
+			if len(tools) == 0 {
+				return invalid
+			}
 			out["tool_choice"] = "required"
 		case "tool":
-			if c.Name == "" {
+			found := false
+			for _, t := range in.Tools {
+				if t.Name == c.Name {
+					found = true
+					break
+				}
+			}
+			if !found {
 				return invalid
 			}
 			out["tool_choice"] = obj{"type": "function", "function": obj{"name": c.Name}}
@@ -250,7 +260,7 @@ func user(parts []block, pending map[string]bool) ([]obj, error) {
 }
 
 type call struct {
-	Index    int
+	Index    *int
 	ID       string
 	Function struct{ Name, Arguments string }
 }
@@ -263,10 +273,11 @@ type content struct {
 
 type completion struct {
 	ID      string
-	Error   json.RawMessage
+	Error   *json.RawMessage
 	Choices []struct {
-		Message, Delta content
-		Finish         string `json:"finish_reason"`
+		Message *content
+		Delta   content
+		Finish  string `json:"finish_reason"`
 	}
 	Usage *struct {
 		Input  int `json:"prompt_tokens"`
@@ -319,6 +330,9 @@ func response(raw []byte, model string) (obj, error) {
 		return nil, invalid
 	}
 	choice := c.Choices[0]
+	if choice.Message == nil {
+		return nil, invalid
+	}
 	reason, tools, err := finish(choice.Finish, choice.Message.Calls)
 	if err != nil {
 		return nil, err

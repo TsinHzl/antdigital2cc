@@ -103,6 +103,11 @@ func forward(w http.ResponseWriter, r *http.Request, client *http.Client, endpoi
 		if status < 400 || status > 599 {
 			status = 502
 		}
+		if status == 429 || status == 503 {
+			if retry := resp.Header.Get("Retry-After"); retry != "" {
+				w.Header().Set("Retry-After", retry)
+			}
+		}
 		fail(w, status, "MaaS 请求失败："+http.StatusText(status))
 		return
 	}
@@ -111,7 +116,7 @@ func forward(w http.ResponseWriter, r *http.Request, client *http.Client, endpoi
 		ua := r.UserAgent()
 		preview := (strings.HasPrefix(ua, "claude-cli/") || strings.HasPrefix(ua, "claude-code/")) &&
 			(strings.Contains(ua, ", cli)") || strings.Contains(ua, ", cli,"))
-		stream(w, reader, in.Model, preview)
+		stream(r.Context(), w, reader, in.Model, preview)
 		return
 	}
 	raw, err := io.ReadAll(reader)

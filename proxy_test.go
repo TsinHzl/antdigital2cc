@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -36,7 +37,11 @@ func send(t *testing.T, base, path, body, key string) *http.Response {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.Header.Set("X-Api-Key", key)
+	if strings.HasPrefix(key, "Bearer ") {
+		r.Header.Set("Authorization", key)
+	} else {
+		r.Header.Set("X-Api-Key", key)
+	}
 	r.Header.Set("Content-Type", "application/json")
 	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(r)
 	if err != nil {
@@ -124,6 +129,9 @@ func TestMidConversationSystem(t *testing.T) {
 
 func TestModelsAndErrors(t *testing.T) {
 	base := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer remote" || r.Header.Get("X-Api-Key") != "" {
+			t.Error("wrong upstream credential")
+		}
 		switch r.RequestURI {
 		case "/v1/models?limit=2":
 			io.WriteString(w, `{"data":[{"id":"custom-model"}],"has_more":false}`)
@@ -138,6 +146,9 @@ func TestModelsAndErrors(t *testing.T) {
 		status                int
 	}{
 		{"/v1/models?apiKey=no&limit=2", "", "local", "custom-model", 200},
+		{"/v1/models?limit=2", "", "Bearer local", "custom-model", 200},
+		{"/v1/models", "", "Bearer bad", "authentication_error", 401},
+		{"/v1/messages", strings.Repeat("a", limit+1), "local", "request_too_large", 413},
 		{"/v1/models", "", "bad", "authentication_error", 401},
 		{"/v1/messages", `{}`, "local", "invalid_request_error", 400},
 		{"/v1/messages", `{"model":"m","max_tokens":10,"messages":[{"role":"system","content":[{"type":"image"}]}]}`, "local", "invalid_request_error", 400},
@@ -153,6 +164,113 @@ func TestModelsAndErrors(t *testing.T) {
 }
 
 const first = "data: {\"id\":\"s\",\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\r\n\r\n"
+
+func TestUpstreamStatus(t *testing.T) {
+	for _, tc := range []struct {
+		upstream, status int
+		retry            string
+	}{
+		{302, 502, ""}, {500, 500, ""}, {429, 429, "12"}, {503, 503, "12"},
+	} {
+		t.Run(http.StatusText(tc.upstream), func(t *testing.T) {
+			base := serve(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/v1/chat/completions" {
+					t.Error("followed redirect")
+					w.WriteHeader(500)
+					return
+				}
+				w.Header().Set("Retry-After", "12")
+				w.Header().Set("Location", "/unexpected")
+				http.Error(w, "secret", tc.upstream)
+			})
+			resp := send(t, base, "/v1/messages", prompt, "local")
+			body := read(t, resp.Body)
+			if resp.StatusCode != tc.status || resp.Header.Get("Retry-After") != tc.retry ||
+				resp.Header.Get("Location") != "" || strings.Contains(body, "secret") {
+				t.Fatalf("got %d %v %s", resp.StatusCode, resp.Header, body)
+			}
+		})
+	}
+}
+
+func TestForcedChoice(t *testing.T) {
+	base := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Error("invalid choice reached upstream")
+	})
+	for _, extra := range []string{
+		`"tool_choice":{"type":"any"}`,
+		`"tools":[{"name":"run","input_schema":{}}],"tool_choice":{"type":"tool","name":"missing"}`,
+	} {
+		body := strings.TrimSuffix(prompt, "}") + "," + extra + "}"
+		if resp := send(t, base, "/v1/messages", body, "local"); resp.StatusCode != 400 {
+			t.Errorf("got %d for %s", resp.StatusCode, extra)
+		}
+	}
+}
+
+func TestUpstreamMessages(t *testing.T) {
+	const ok = `{"id":"s","error":null,"choices":[{"message":{"content":"hello"},"finish_reason":"stop"}]}`
+	const stop = `{"id":"s","error":null,"choices":[{"delta":{},"finish_reason":"stop"}]}`
+	for _, tc := range []struct {
+		name, raw string
+		stream    bool
+		status    int
+		want      string
+	}{
+		{"null error", ok, false, 200, `"text":"hello"`},
+		{"real error", strings.Replace(ok, "null", `{}`, 1), false, 502, "api_error"},
+		{"missing message", `{"id":"s","choices":[{"finish_reason":"stop"}]}`, false, 502, "api_error"},
+		{"null message", `{"id":"s","choices":[{"message":null,"finish_reason":"stop"}]}`, false, 502, "api_error"},
+		{"empty stream", "", true, 502, "api_error"},
+		{"broken first frame", "data: broken\n\n", true, 502, "api_error"},
+		{"first error", "data: {\"error\":{}}\n\n", true, 502, "api_error"},
+		{"null stream error", first + "data: " + stop + "\n\ndata: [DONE]\n\n", true, 200, "event: message_stop"},
+		{"empty answer", "data: " + stop + "\n\ndata: [DONE]\n\n", true, 200, `"text":""`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := serve(t, func(w http.ResponseWriter, r *http.Request) {
+				io.WriteString(w, tc.raw)
+			})
+			body := prompt
+			if !tc.stream {
+				body = strings.Replace(body, `"stream":true`, `"stream":false`, 1)
+			}
+			resp := send(t, base, "/v1/messages", body, "local")
+			got := read(t, resp.Body)
+			if resp.StatusCode != tc.status || !strings.Contains(got, tc.want) ||
+				(tc.status == 502 && !json.Valid([]byte(got))) {
+				t.Fatalf("got %d %s", resp.StatusCode, got)
+			}
+		})
+	}
+}
+
+func TestInvalidStreamToolIndex(t *testing.T) {
+	for _, index := range []string{"", `"index":null,`, `"index":-1,`} {
+		base := serve(t, func(w http.ResponseWriter, r *http.Request) {
+			io.WriteString(w, first)
+			fmt.Fprintf(w, `data: {"choices":[{"delta":{"tool_calls":[{%s"id":"a","function":{"name":"run","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+
+`, index)
+		})
+		got := read(t, send(t, base, "/v1/messages", prompt, "local").Body)
+		if !strings.Contains(got, "event: error") || strings.Contains(got, "tool_use") || strings.Contains(got, "message_stop") {
+			t.Errorf("index %q: %s", index, got)
+		}
+	}
+}
+
+func TestPreviewControls(t *testing.T) {
+	s := events{}
+	raw := "a\x1b\r\b\tb\u009b\nc"
+	got := s.thinkingPreview(raw)
+	want := "\x1b[2;3m💭 Thinking\x1b[0m\n\x1b[2;3ma\tb\x1b[0m\n\x1b[2;3mc"
+	if got != want || s.buffer.String() != raw {
+		t.Fatalf("preview %q, original %q", got, s.buffer.String())
+	}
+}
 
 func TestThinkingHistory(t *testing.T) {
 	base := serve(t, func(w http.ResponseWriter, r *http.Request) {
@@ -323,6 +441,15 @@ func TestTruncatedStream(t *testing.T) {
 }
 
 func TestCancel(t *testing.T) {
+	var logs strings.Builder
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() {
+		log.SetOutput(previous)
+		if strings.Contains(logs.String(), "流式响应中断") {
+			t.Error("client cancellation logged as stream failure")
+		}
+	})
 	done := make(chan struct{})
 	base := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, first)

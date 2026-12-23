@@ -3,7 +3,7 @@ set -euo pipefail
 cd -P -- "$(dirname -- "$0")"
 command -v lsof >/dev/null || { printf '未找到 lsof。\n' >&2; exit 1; }
 
-pid=$(lsof -nP -iTCP:6789 -sTCP:LISTEN -t) || {
+pid=$(lsof -nP -iTCP@127.0.0.1:6789 -sTCP:LISTEN -t) || {
     [[ $? == 1 && -z $pid ]] || exit 1
 }
 if [[ -z $pid ]]; then
