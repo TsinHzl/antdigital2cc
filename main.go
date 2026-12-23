@@ -108,7 +108,10 @@ func forward(w http.ResponseWriter, r *http.Request, client *http.Client, endpoi
 	}
 	reader := io.LimitReader(resp.Body, limit+1)
 	if in.Stream {
-		stream(w, reader, in.Model)
+		ua := r.UserAgent()
+		preview := (strings.HasPrefix(ua, "claude-cli/") || strings.HasPrefix(ua, "claude-code/")) &&
+			(strings.Contains(ua, ", cli)") || strings.Contains(ua, ", cli,"))
+		stream(w, reader, in.Model, preview)
 		return
 	}
 	raw, err := io.ReadAll(reader)

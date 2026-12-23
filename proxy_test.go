@@ -154,6 +154,120 @@ func TestModelsAndErrors(t *testing.T) {
 
 const first = "data: {\"id\":\"s\",\"choices\":[{\"delta\":{\"content\":\"hello\"}}]}\r\n\r\n"
 
+func TestThinkingHistory(t *testing.T) {
+	base := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Messages []struct {
+				Content   string
+				Reasoning string `json:"reasoning_content"`
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			t.Error(err)
+			return
+		}
+		if len(in.Messages) != 3 || in.Messages[1].Reasoning != "sample" || in.Messages[1].Content != "answer" {
+			t.Error("thinking lost or mixed into answer")
+		}
+		io.WriteString(w, `{"id":"s","choices":[{"message":{"reasoning_content":"next","content":"ok"},"finish_reason":"stop"}]}`)
+	})
+	body := `{"model":"m","max_tokens":10,"messages":[{"role":"user","content":"hi"},
+		{"role":"assistant","content":[{"type":"thinking","thinking":"sample"},{"type":"text","text":"answer"}]},
+		{"role":"user","content":"again"}]}`
+	resp := send(t, base, "/v1/messages", body, "local")
+	var msg struct {
+		Content []struct{ Type, Thinking, Text string }
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&msg); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 200 || len(msg.Content) != 2 || msg.Content[0].Type != "thinking" ||
+		msg.Content[0].Thinking != "next" || msg.Content[1].Text != "ok" {
+		t.Fatalf("unexpected response: %+v", msg)
+	}
+}
+
+const thinkingFrames = `data: {"id":"s","choices":[{"delta":{"reasoning_content":"sample "}}]}
+
+data: {"choices":[{"delta":{"reasoning_content":"note\n\n"}}]}
+
+data: {"choices":[{"delta":{"reasoning_content":"第二行"}}]}
+
+`
+
+func TestThinkingStream(t *testing.T) {
+	base := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, thinkingFrames+first+`data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"run","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}
+
+data: [DONE]
+
+`)
+	})
+	for _, tc := range []struct{ ua, want string }{
+		{"claude-cli/2.1.345 (external, cli)", "0:text 0:thinking 0:stop 1:text 1:stop 2:tool_use 2:stop"},
+		{"other", "0:thinking 0:stop 1:text 1:stop 2:tool_use 2:stop"},
+	} {
+		t.Run(tc.ua, func(t *testing.T) {
+			req, err := http.NewRequest("POST", base+"/v1/messages", strings.NewReader(prompt))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("X-Api-Key", "local")
+			req.Header.Set("User-Agent", tc.ua)
+			resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			checkThinking(t, resp.Body, tc.want)
+		})
+	}
+}
+
+func checkThinking(t *testing.T, body io.Reader, want string) {
+	t.Helper()
+	var blocks []string
+	var preview, thinking, answer string
+	sc := bufio.NewScanner(body)
+	for sc.Scan() {
+		raw, ok := strings.CutPrefix(sc.Text(), "data: ")
+		if !ok {
+			continue
+		}
+		var e struct {
+			Type  string
+			Index int
+			Block struct{ Type string } `json:"content_block"`
+			Delta struct{ Text, Thinking string }
+		}
+		if err := json.Unmarshal([]byte(raw), &e); err != nil {
+			t.Fatal(err)
+		}
+		switch e.Type {
+		case "content_block_start":
+			blocks = append(blocks, fmt.Sprintf("%d:%s", e.Index, e.Block.Type))
+		case "content_block_stop":
+			blocks = append(blocks, fmt.Sprintf("%d:stop", e.Index))
+		case "content_block_delta":
+			thinking += e.Delta.Thinking
+			if e.Index == 0 {
+				preview += e.Delta.Text
+			} else {
+				answer += e.Delta.Text
+			}
+		}
+	}
+	wantPreview := ""
+	if strings.HasPrefix(want, "0:text") {
+		wantPreview = "\x1b[2;3m💭 Thinking\x1b[0m\n\x1b[2;3msample note\x1b[0m\n\n\x1b[2;3m第二行\x1b[0m"
+	}
+	if sc.Err() != nil || strings.Join(blocks, " ") != want || thinking != "sample note\n\n第二行" ||
+		preview != wantPreview || answer != "hello" {
+		t.Fatalf("events %v, preview %q, thinking %q, answer %q, err %v", blocks, preview, thinking, answer, sc.Err())
+	}
+}
+
 func TestStreamingTools(t *testing.T) {
 	release := make(chan struct{})
 	base := serve(t, func(w http.ResponseWriter, r *http.Request) {
@@ -237,7 +351,7 @@ func TestClaudeCLI(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprint(w, first, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+		fmt.Fprint(w, thinkingFrames, first, "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -247,7 +361,7 @@ func TestClaudeCLI(t *testing.T) {
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + cmd.Dir, "CLAUDE_CONFIG_DIR=" + cmd.Dir,
 		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "ANTHROPIC_BASE_URL=" + base, "ANTHROPIC_API_KEY=local"}
 	out, err := cmd.CombinedOutput()
-	if err != nil || !strings.Contains(string(out), "hello") {
+	if err != nil || !strings.Contains(string(out), "hello") || strings.Contains(string(out), "sample note") {
 		t.Fatalf("CLI: %v %s", err, out)
 	}
 }

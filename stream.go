@@ -18,7 +18,10 @@ type events struct {
 	w       http.ResponseWriter
 	failed  bool
 	started bool
-	hasText bool
+	index   int
+	active  string
+	preview bool
+	buffer  strings.Builder
 	finish  string
 	calls   map[int]*fragments
 	usage   obj
@@ -38,10 +41,10 @@ func (s *events) emit(kind string, data obj) {
 	}
 }
 
-func stream(w http.ResponseWriter, r io.Reader, model string) {
+func stream(w http.ResponseWriter, r io.Reader, model string, preview bool) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
-	s := events{w: w, calls: map[int]*fragments{}}
+	s := events{w: w, preview: preview, calls: map[int]*fragments{}}
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 4096), limit)
 	var lines []string
@@ -69,6 +72,79 @@ func stream(w http.ResponseWriter, r io.Reader, model string) {
 	s.emit("error", obj{"error": obj{"type": "api_error", "message": "MaaS 流中断或格式无效"}})
 }
 
+const (
+	thinkingDim   = "\x1b[2;3m"
+	thinkingReset = "\x1b[0m"
+)
+
+func (s *events) thinkingPreview(value string) string {
+	var out strings.Builder
+	if s.buffer.Len() == 0 {
+		out.WriteString(thinkingDim + "💭 Thinking" + thinkingReset + "\n")
+	}
+	lineStart := s.buffer.Len() == 0 || strings.HasSuffix(s.buffer.String(), "\n")
+	s.buffer.WriteString(value)
+	for _, ch := range value {
+		if ch == '\n' {
+			if !lineStart {
+				out.WriteString(thinkingReset)
+			}
+			out.WriteByte('\n')
+			lineStart = true
+			continue
+		}
+		if lineStart {
+			out.WriteString(thinkingDim)
+			lineStart = false
+		}
+		out.WriteRune(ch)
+	}
+	return out.String()
+}
+
+func (s *events) closeBlock() {
+	if s.active == "" {
+		return
+	}
+	if s.active == "thinking" && s.preview {
+		if !strings.HasSuffix(s.buffer.String(), "\n") {
+			s.emit("content_block_delta", obj{"index": s.index, "delta": obj{"type": "text_delta", "text": thinkingReset}})
+		}
+		// Claude Code 在 stop 前用同索引的原生块替换临时文本预览。
+		s.emit("content_block_start", obj{"index": s.index, "content_block": thinkingBlock("")})
+		s.emit("content_block_delta", obj{"index": s.index, "delta": obj{
+			"type": "thinking_delta", "thinking": s.buffer.String(),
+		}})
+		s.buffer.Reset()
+	}
+	s.emit("content_block_stop", obj{"index": s.index})
+	s.index++
+	s.active = ""
+}
+
+func (s *events) appendBlock(kind, value string) {
+	if value == "" {
+		return
+	}
+	start := s.active != kind
+	if start {
+		s.closeBlock()
+		s.active = kind
+	}
+	if kind == "thinking" && s.preview {
+		kind = "text"
+		value = s.thinkingPreview(value)
+	}
+	if start {
+		block := obj{"type": "text", "text": ""}
+		if kind == "thinking" {
+			block = thinkingBlock("")
+		}
+		s.emit("content_block_start", obj{"index": s.index, "content_block": block})
+	}
+	s.emit("content_block_delta", obj{"index": s.index, "delta": obj{"type": kind + "_delta", kind: value}})
+}
+
 func (s *events) chunk(data, model string) error {
 	var c completion
 	if json.Unmarshal([]byte(data), &c) != nil || c.Error != nil || len(c.Choices) > 1 {
@@ -91,12 +167,10 @@ func (s *events) chunk(data, model string) error {
 		s.emit("message_start", obj{"message": c.message(model)})
 	}
 	d := c.Choices[0].Delta
-	if d.Content != "" {
-		if !s.hasText {
-			s.hasText = true
-			s.emit("content_block_start", obj{"index": 0, "content_block": obj{"type": "text", "text": ""}})
-		}
-		s.emit("content_block_delta", obj{"index": 0, "delta": obj{"type": "text_delta", "text": d.Content}})
+	s.appendBlock("thinking", d.Reasoning)
+	s.appendBlock("text", d.Content)
+	if len(d.Calls) > 0 || c.Choices[0].Finish != "" {
+		s.closeBlock()
 	}
 	for _, part := range d.Calls {
 		if s.calls[part.Index] == nil {
@@ -125,11 +199,7 @@ func (s *events) end() error {
 	if err != nil {
 		return err
 	}
-	index := 0
-	if s.hasText {
-		s.emit("content_block_stop", obj{"index": index})
-		index++
-	}
+	index := s.index
 	for _, tool := range tools {
 		args := string(tool["input"].(json.RawMessage))
 		tool["input"] = obj{}

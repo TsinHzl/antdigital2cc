@@ -32,6 +32,7 @@ type request struct {
 
 type block struct {
 	Type, Text, ID, Name string
+	Thinking             string
 	Input, Content       json.RawMessage
 	Ref                  string `json:"tool_use_id"`
 	IsError              bool   `json:"is_error"`
@@ -183,8 +184,11 @@ func (in request) history() ([]obj, error) {
 func assistant(parts []block, pending map[string]bool) (obj, error) {
 	var lines []string
 	var calls []obj
+	var thinking strings.Builder
 	for _, b := range parts {
 		switch b.Type {
+		case "thinking":
+			thinking.WriteString(b.Thinking)
 		case "text":
 			lines = append(lines, b.Text)
 		case "tool_use":
@@ -199,6 +203,9 @@ func assistant(parts []block, pending map[string]bool) (obj, error) {
 		}
 	}
 	m := obj{"role": "assistant", "content": strings.Join(lines, "\n")}
+	if thinking.Len() > 0 {
+		m["reasoning_content"] = thinking.String()
+	}
 	if len(calls) != 0 {
 		m["tool_calls"] = calls
 	}
@@ -249,8 +256,9 @@ type call struct {
 }
 
 type content struct {
-	Content string
-	Calls   []call `json:"tool_calls"`
+	Content   string
+	Reasoning string `json:"reasoning_content"`
+	Calls     []call `json:"tool_calls"`
 }
 
 type completion struct {
@@ -301,6 +309,10 @@ func finish(reason string, calls []call) (string, []obj, error) {
 	return "tool_use", tools, nil
 }
 
+func thinkingBlock(value string) obj {
+	return obj{"type": "thinking", "thinking": value, "signature": ""}
+}
+
 func response(raw []byte, model string) (obj, error) {
 	var c completion
 	if json.Unmarshal(raw, &c) != nil || c.ID == "" || len(c.Choices) != 1 || c.Error != nil {
@@ -312,7 +324,10 @@ func response(raw []byte, model string) (obj, error) {
 		return nil, err
 	}
 	var parts []obj
-	if s := choice.Message.Content; s != "" || len(tools) == 0 {
+	if choice.Message.Reasoning != "" {
+		parts = append(parts, thinkingBlock(choice.Message.Reasoning))
+	}
+	if s := choice.Message.Content; s != "" || (len(parts) == 0 && len(tools) == 0) {
 		parts = append(parts, obj{"type": "text", "text": s})
 	}
 	msg := c.message(model)
