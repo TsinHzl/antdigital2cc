@@ -1,6 +1,6 @@
 # antdigital2cc
 
-在本机运行代理，让 Claude Code 通过 [蚂蚁数科 MaaS](https://maas.antdigital.com/docs/quick-access) 调用你指定的模型。代理只监听 `127.0.0.1:6789`，将 Anthropic Messages 转换为 Chat Completions，支持流式回复、多轮工具调用和思考文案展示。
+在本机运行代理，让 Claude Code 通过 [蚂蚁数科 MaaS](https://maas.antdigital.com/docs/quick-access) 调用你指定的模型。代理默认只监听 `127.0.0.1:6789`，将 Anthropic Messages 转换为 Chat Completions，支持流式回复、多轮工具调用和思考文案展示。
 
 ## 首次启动
 
@@ -19,7 +19,7 @@
 
 脚本按**非空环境变量 → `app/config.json` → 终端询问**的顺序读取密钥。手动输入的值会以明文保存到仓库内的 `app/config.json`，权限为 `600`，已加入 `.gitignore`。环境变量只临时覆盖配置，不会自动保存。请勿分享该文件或把它发给模型。
 
-看到 `服务已启动：http://127.0.0.1:6789` 表示本地代理已监听，不代表上游密钥或模型已验证。
+看到 `服务已启动：http://<监听地址>:6789` 表示代理已监听，不代表上游密钥或模型已验证。
 
 ## 接入 Claude Code
 
@@ -43,6 +43,18 @@ claude
 ```
 
 以上设置只在括号内生效，不修改全局配置。若启动代理时仅通过环境变量提供本地密钥，请在运行 Claude Code 的终端也设置相同的 `PROXY_API_KEY`。发送 `hi` 可以验证完整链路。**对话和工具结果会发送到 MaaS，可能产生费用。**
+
+## 部署在服务器上远程使用
+
+代理默认只监听回环地址，其他机器无法访问。需要从其他机器连接时，在服务器上设置 `PROXY_BIND` 后启动，端口固定为 6789：
+
+```sh
+PROXY_BIND=0.0.0.0 ./start.sh
+```
+
+终端显示 `服务已启动：http://0.0.0.0:6789` 即已监听所有网卡。该设置只在本次启动生效，之后不带 `PROXY_BIND` 重启会恢复为只监听回环地址。在云平台安全组和系统防火墙中放行入方向 TCP 6789 后，按「接入 Claude Code」的步骤设置 `ANTHROPIC_BASE_URL=http://<服务器地址>:6789`，`ANTHROPIC_AUTH_TOKEN` 填服务器上的 `PROXY_API_KEY`。
+
+**风险：** 代理只提供 HTTP，`PROXY_API_KEY` 和全部对话内容以明文经公网传输，能截取链路流量的人可以读取对话，并冒用密钥消耗 MaaS 额度。请在安全组中将来源限制为你自己的出口 IP，并及时更换曾在对话或截图中出现过的密钥。
 
 ## 日常操作
 

@@ -99,8 +99,8 @@ MAAS_API_KEY="$MAAS_API_KEY" PROXY_API_KEY="$PROXY_API_KEY" nohup "$PWD/antdigit
 pid=$!
 for ((i = 0; i < 50; i++)); do
     kill -0 "$pid" 2>/dev/null || break
-    if lsof -nP -a -p "$pid" -iTCP@127.0.0.1:6789 -sTCP:LISTEN -t >/dev/null; then
-        printf '服务已启动：http://127.0.0.1:6789（PID %s）\n' "$pid"
+    if lsof -nP -a -p "$pid" -iTCP:6789 -sTCP:LISTEN -t >/dev/null; then
+        printf '服务已启动：http://%s:6789（PID %s）\n' "${PROXY_BIND:-127.0.0.1}" "$pid"
         exit 0
     fi
     sleep 0.1

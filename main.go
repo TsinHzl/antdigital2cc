@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -22,8 +23,12 @@ func main() {
 	if local == "" || key == "" || local == key {
 		log.Fatal("请分别设置不同的 PROXY_API_KEY 和 MAAS_API_KEY")
 	}
+	addr := "127.0.0.1:6789"
+	if host := strings.TrimSpace(os.Getenv("PROXY_BIND")); host != "" {
+		addr = net.JoinHostPort(host, "6789")
+	}
 	s := &http.Server{
-		Addr:              "127.0.0.1:6789",
+		Addr:              addr,
 		Handler:           proxy("https://maas-api.antdigital.com", local, key),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       time.Minute,
