@@ -1,0 +1,25 @@
+README.md
+  6ee53f8e2042ebd9 3,7,13-18,22-23,29,54,56-58,61,64,66,76-77
+start.sh
+  6ee53f8e2042ebd9 11,31-32,45-64,74,84,97-107,112-117,121,139
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.1.20",
+  "base_commit_sha": "6e3fd89fd669075147e42c5508d43b620ef375d32b96ea458fee735dabd76dae",
+  "prompts": {
+    "6ee53f8e2042ebd9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bdbeab2f-b141-42d0-ac08-3068e7ad789f",
+        "model": "glm-5.4"
+      },
+      "human_author": "TsinHzl <tsinhzl@icloud.com>",
+      "messages": [],
+      "total_additions": 65,
+      "total_deletions": 18,
+      "accepted_lines": 65,
+      "overriden_lines": 0
+    }
+  }
+}
