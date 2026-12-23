@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -94,6 +95,64 @@ func TestMessages(t *testing.T) {
 	for _, want := range []string{`"stop_reason":"tool_use"`, `"input":{"n":1}`, `"id":"z"`, `"input_tokens":7`, `"text":"test"`} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %s in %s", want, got)
+		}
+	}
+}
+
+func TestUserImages(t *testing.T) {
+	const red = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+	const blue = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC"
+	const image = `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"%s"}}`
+	const prefix = "data:image/png;base64,"
+	body := fmt.Sprintf(`{"model":"custom-model","max_tokens":100,"stream":true,"messages":[
+		{"role":"user","content":[`+image+`,{"type":"text","text":"compare"},`+image+`]},
+		{"role":"assistant","content":"red and blue"},
+		{"role":"user","content":[{"type":"text","text":"which"},{"type":"text","text":"first?"}]}]}`, red, blue)
+	base := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Model    string
+			Stream   bool
+			Messages []obj
+		}
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			t.Error(err)
+			return
+		}
+		want := []obj{
+			{"role": "user", "content": []any{
+				obj{"type": "image_url", "image_url": obj{"url": prefix + red}},
+				obj{"type": "text", "text": "compare"},
+				obj{"type": "image_url", "image_url": obj{"url": prefix + blue}},
+			}},
+			{"role": "assistant", "content": "red and blue"},
+			{"role": "user", "content": "which\nfirst?"},
+		}
+		if !in.Stream || in.Model != "custom-model" || !reflect.DeepEqual(in.Messages, want) {
+			t.Error("unexpected image order, text history, model or stream flag")
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, first+"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	})
+	resp := send(t, base, "/v1/messages", body, "local")
+	if resp.StatusCode != 200 || !strings.Contains(read(t, resp.Body), "message_stop") {
+		t.Fatalf("image stream failed: %d", resp.StatusCode)
+	}
+}
+
+func TestInvalidUserImages(t *testing.T) {
+	base := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Error("invalid image reached upstream")
+	})
+	for _, source := range []string{
+		`{"type":"url","url":"https://example.invalid/image.png"}`,
+		`{"type":"base64","media_type":"image/png","data":"%%%invalid"}`,
+		`{"type":"base64","media_type":"image/jpeg","data":"iVBORw0KGgo="}`,
+		`{"type":"base64","media_type":"text/plain","data":"aGk="}`,
+	} {
+		body := strings.Replace(prompt, `"hello"`, `[{"type":"image","source":`+source+`}]`, 1)
+		resp := send(t, base, "/v1/messages", body, "local")
+		if resp.StatusCode != 400 || !strings.Contains(read(t, resp.Body), "图片") {
+			t.Errorf("expected image error, got %d", resp.StatusCode)
 		}
 	}
 }

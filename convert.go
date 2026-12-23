@@ -1,8 +1,11 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -36,9 +39,30 @@ type block struct {
 	Input, Content       json.RawMessage
 	Ref                  string `json:"tool_use_id"`
 	IsError              bool   `json:"is_error"`
+	Source               *struct {
+		Type, Data string
+		MediaType  string `json:"media_type"`
+	}
 }
 
-var invalid = errors.New("消息或工具格式无效，仅支持文本与客户端工具")
+var invalid = errors.New("消息或工具格式无效")
+
+func (b block) imagePart() (obj, error) {
+	s := b.Source
+	if s == nil || s.Type != "base64" || s.Data == "" {
+		return nil, errors.New("图片需要非空的 Base64 数据，不支持外部链接")
+	}
+	switch s.MediaType {
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+	default:
+		return nil, errors.New("图片仅支持 PNG、JPEG、GIF 和 WebP")
+	}
+	raw, err := base64.StdEncoding.Strict().DecodeString(s.Data)
+	if err != nil || strings.ContainsAny(s.Data, "\r\n") || http.DetectContentType(raw) != s.MediaType {
+		return nil, errors.New("图片 Base64 编码无效或文件头与声明格式不符")
+	}
+	return obj{"type": "image_url", "image_url": obj{"url": "data:" + s.MediaType + ";base64," + s.Data}}, nil
+}
 
 func blocks(raw json.RawMessage) ([]block, error) {
 	if len(raw) > 0 && raw[0] == '"' {
@@ -225,13 +249,27 @@ func assistant(parts []block, pending map[string]bool) (obj, error) {
 func user(parts []block, pending map[string]bool) ([]obj, error) {
 	var rows []obj
 	var lines []string
+	var content []obj
+	withImages := slices.ContainsFunc(parts, func(b block) bool { return b.Type == "image" })
 	for _, b := range parts {
 		switch b.Type {
-		case "text":
+		case "text", "image":
 			if len(pending) != 0 {
 				return nil, invalid
 			}
-			lines = append(lines, b.Text)
+			if !withImages {
+				lines = append(lines, b.Text)
+				continue
+			}
+			if b.Type == "text" {
+				content = append(content, obj{"type": "text", "text": b.Text})
+				continue
+			}
+			image, err := b.imagePart()
+			if err != nil {
+				return nil, err
+			}
+			content = append(content, image)
 		case "tool_result":
 			if !pending[b.Ref] {
 				return nil, invalid
@@ -253,7 +291,9 @@ func user(parts []block, pending map[string]bool) ([]obj, error) {
 			return nil, invalid
 		}
 	}
-	if len(lines) != 0 {
+	if len(content) != 0 {
+		rows = append(rows, obj{"role": "user", "content": content})
+	} else if len(lines) != 0 {
 		rows = append(rows, obj{"role": "user", "content": strings.Join(lines, "\n")})
 	}
 	return rows, nil
