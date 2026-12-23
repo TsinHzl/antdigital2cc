@@ -1,0 +1,74 @@
+stop.sh
+  bb049093d19ba347 6
+main.go
+  bb049093d19ba347 106-110,119
+proxy_test.go
+  bb049093d19ba347 9,40-44,132-134,149-151,168-274,444-452
+start.sh
+  bb049093d19ba347 11-22,45,66-67
+convert.go
+  bb049093d19ba347 121-123,126-133,263,276,278-280,333-335
+stream.go
+  bb049093d19ba347 5,45,72-79,97-99,174-179,193-195,197-200,221-224
+.gitignore
+  bb049093d19ba347 3-5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.1.20",
+  "base_commit_sha": "3a992a52de726b7338f3b6f5567ecd3dbfb6bccf0b542acc82ed12ce27e67dcf",
+  "prompts": {
+    "518c3a67001ccc30": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "12bf5c01-285e-42f9-9117-d733d08bad51",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "TsinHzl <tsinhzl@icloud.com>",
+      "messages": [],
+      "total_additions": 362,
+      "total_deletions": 0,
+      "accepted_lines": 362,
+      "overriden_lines": 0
+    },
+    "866d9b7e0192bf70": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "61dade78-9724-4f4a-ba65-650696158a53",
+        "model": "glm-5.4"
+      },
+      "human_author": "TsinHzl <tsinhzl@icloud.com>",
+      "messages": [],
+      "total_additions": 203,
+      "total_deletions": 0,
+      "accepted_lines": 203,
+      "overriden_lines": 0
+    },
+    "ae618e5fe6accacc": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "af576edf-ed4d-4ed8-8a72-ab98a596635b",
+        "model": "deepseek-v4.1-flash-1214"
+      },
+      "human_author": "TsinHzl <tsinhzl@icloud.com>",
+      "messages": [],
+      "total_additions": 397,
+      "total_deletions": 0,
+      "accepted_lines": 397,
+      "overriden_lines": 0
+    },
+    "bb049093d19ba347": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "70c66368-1f55-474d-9f16-99838b05754c",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "TsinHzl <tsinhzl@icloud.com>",
+      "messages": [],
+      "total_additions": 202,
+      "total_deletions": 21,
+      "accepted_lines": 202,
+      "overriden_lines": 0
+    }
+  }
+}
