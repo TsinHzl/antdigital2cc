@@ -157,6 +157,50 @@ func TestInvalidUserImages(t *testing.T) {
 	}
 }
 
+func TestToolImages(t *testing.T) {
+	const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+	const image = `{"type":"image","source":{"type":"base64","media_type":"image/png","data":"` + png + `"}}`
+	const body = `{"model":"custom-model","max_tokens":100,"messages":[
+		{"role":"user","content":"inspect"},
+		{"role":"assistant","content":[
+			{"type":"tool_use","id":"a","name":"Read","input":{}},
+			{"type":"tool_use","id":"b","name":"Read","input":{}}]},
+		{"role":"user","content":[
+			{"type":"tool_result","tool_use_id":"b","content":[` + image + `]},
+			{"type":"tool_result","tool_use_id":"a","is_error":true,"content":[
+				{"type":"text","text":"before"},` + image + `,{"type":"text","text":"after"}]},
+			{"type":"text","text":"continue"}]}]}`
+	base := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Messages []obj }
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			t.Error(err)
+			return
+		}
+		pic := obj{"type": "image_url", "image_url": obj{"url": "data:image/png;base64," + png}}
+		want := []obj{
+			{"role": "tool", "tool_call_id": "b", "content": []any{pic}},
+			{"role": "tool", "tool_call_id": "a", "content": []any{
+				obj{"type": "text", "text": "Tool error: "},
+				obj{"type": "text", "text": "before"}, pic, obj{"type": "text", "text": "after"},
+			}},
+			{"role": "user", "content": "continue"},
+		}
+		if len(in.Messages) != 5 || !reflect.DeepEqual(in.Messages[2:], want) {
+			t.Error("incorrect tool result IDs, image order or error marker")
+		}
+		io.WriteString(w, `{"id":"s","choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}`)
+	})
+	resp := send(t, base, "/v1/messages", body, "local")
+	if resp.StatusCode != 200 {
+		t.Fatalf("tool images: %d %s", resp.StatusCode, read(t, resp.Body))
+	}
+	bad := strings.Replace(body, png, "%%%invalid", 1)
+	resp = send(t, base, "/v1/messages", bad, "local")
+	if resp.StatusCode != 400 || !strings.Contains(read(t, resp.Body), "图片") {
+		t.Errorf("expected invalid tool image error, got %d", resp.StatusCode)
+	}
+}
+
 func TestMidConversationSystem(t *testing.T) {
 	base := serve(t, func(w http.ResponseWriter, r *http.Request) {
 		var in struct {

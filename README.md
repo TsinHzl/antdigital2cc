@@ -86,7 +86,8 @@ curl --noproxy '*' -i http://服务器地址:6789/v1/models
 ## 接口与限制
 
 - 使用 `POST /v1/messages` 发送文本、用户粘贴的图片和客户端工具调用，支持 JSON 与 SSE。暂不支持服务端工具。
-- 图片以 Base64 传入，支持 PNG、JPEG、GIF 和 WebP，可与文字交替排列。包含图片的请求仍受 32 MiB 总大小限制。图片会转发到 MaaS，请使用支持视觉输入的模型。暂不支持外部图片链接或工具结果中的图片。
+- 用户直接附图和 `Read` 等工具结果中的图片都会转发到 MaaS，请勿读取或发送敏感截图。图片以 Base64 传入，支持 PNG、JPEG、GIF 和 WebP，可与文字交替排列。请求总大小仍限 32 MiB，不支持外部图片链接。
+- 工具返回的图片保留在对应的 `tool` 消息中，需要上游接口和模型支持工具消息中的图片输入。
 - 使用 `GET /v1/models` 查询[账号可用模型](https://maas.antdigital.com/docs/get-model-list)。并非所有列出的模型都支持对话和工具。
 - 调用本地接口时使用 `x-api-key` 或 `Authorization: Bearer`，值为本地代理密钥。
 - 请求和单次响应各限 32 MiB，上游超时 10 分钟。代理不转发缓存和思考控制字段，未实现 `count_tokens`，由客户端估算；上游未返回用量时显示 0。

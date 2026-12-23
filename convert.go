@@ -246,55 +246,71 @@ func assistant(parts []block, pending map[string]bool) (obj, error) {
 	return m, nil
 }
 
-func user(parts []block, pending map[string]bool) ([]obj, error) {
-	var rows []obj
-	var lines []string
+func messageContent(parts []block, prefix string) (any, error) {
+	if !slices.ContainsFunc(parts, func(b block) bool { return b.Type == "image" }) {
+		s, err := blockText(parts)
+		if err != nil {
+			return nil, err
+		}
+		return prefix + s, nil
+	}
 	var content []obj
-	withImages := slices.ContainsFunc(parts, func(b block) bool { return b.Type == "image" })
+	if prefix != "" {
+		content = append(content, obj{"type": "text", "text": prefix})
+	}
 	for _, b := range parts {
 		switch b.Type {
-		case "text", "image":
-			if len(pending) != 0 {
-				return nil, invalid
-			}
-			if !withImages {
-				lines = append(lines, b.Text)
-				continue
-			}
-			if b.Type == "text" {
-				content = append(content, obj{"type": "text", "text": b.Text})
-				continue
-			}
+		case "text":
+			content = append(content, obj{"type": "text", "text": b.Text})
+		case "image":
 			image, err := b.imagePart()
 			if err != nil {
 				return nil, err
 			}
 			content = append(content, image)
-		case "tool_result":
-			if !pending[b.Ref] {
-				return nil, invalid
-			}
-			delete(pending, b.Ref)
-			s := ""
-			if len(b.Content) > 0 {
-				var err error
-				s, err = text(b.Content)
-				if err != nil {
-					return nil, err
-				}
-			}
-			if b.IsError {
-				s = "Tool error: " + s
-			}
-			rows = append(rows, obj{"role": "tool", "tool_call_id": b.Ref, "content": s})
 		default:
 			return nil, invalid
 		}
 	}
-	if len(content) != 0 {
+	return content, nil
+}
+
+func user(parts []block, pending map[string]bool) ([]obj, error) {
+	var rows []obj
+	for len(parts) > 0 && parts[0].Type == "tool_result" {
+		b := parts[0]
+		if !pending[b.Ref] {
+			return nil, invalid
+		}
+		var result []block
+		if len(b.Content) > 0 {
+			var err error
+			result, err = blocks(b.Content)
+			if err != nil {
+				return nil, err
+			}
+		}
+		prefix := ""
+		if b.IsError {
+			prefix = "Tool error: "
+		}
+		content, err := messageContent(result, prefix)
+		if err != nil {
+			return nil, err
+		}
+		delete(pending, b.Ref)
+		rows = append(rows, obj{"role": "tool", "tool_call_id": b.Ref, "content": content})
+		parts = parts[1:]
+	}
+	if len(parts) > 0 {
+		if len(pending) != 0 {
+			return nil, invalid
+		}
+		content, err := messageContent(parts, "")
+		if err != nil {
+			return nil, err
+		}
 		rows = append(rows, obj{"role": "user", "content": content})
-	} else if len(lines) != 0 {
-		rows = append(rows, obj{"role": "user", "content": strings.Join(lines, "\n")})
 	}
 	return rows, nil
 }
