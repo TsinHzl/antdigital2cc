@@ -1,27 +1,32 @@
 # antdigital2cc
 
-在本机运行代理，让 Claude Code 通过 [蚂蚁数科 MaaS](https://maas.antdigital.com/docs/quick-access) 调用你指定的模型。代理默认只监听 `127.0.0.1:6789`，将 Anthropic Messages 转换为 Chat Completions，支持流式回复、多轮工具调用和思考文案展示。
+在本机或服务器运行代理，让 Claude Code 通过 [蚂蚁数科 MaaS](https://maas.antdigital.com/docs/quick-access) 调用你指定的模型。代理将 Anthropic Messages 转换为 Chat Completions，支持流式回复、多轮工具调用和思考文案展示。
 
 ## 首次启动
 
-准备 Go 1.22+、Bash、`jq`、`lsof` 和 Claude Code。代理本身只使用 Go 标准库。在仓库根目录运行：
+在运行代理的机器上准备 Go 1.22+、Bash、`jq` 和 `lsof`，在使用模型的电脑上安装 Claude Code。在代理所在机器的仓库根目录运行：
 
 ```sh
 ./start.sh
 ```
 
-按提示输入两个不同且不含空白字符的密钥。输入时终端不显示字符，按回车确认。
+首次按提示选择部署方式，之后直接执行 `./start.sh` 即可沿用：
+
+- 选择 `1` 或直接回车：仅本机访问，监听 `127.0.0.1:6789`。
+- 选择 `2`：允许远程访问，监听 `0.0.0.0:6789`。请先限制来源 IP，参见[服务器部署](#部署在服务器上远程使用)。
+
+按提示补齐缺少的密钥。两者必须不同，不能包含空白字符。输入时终端不显示字符，按回车确认。旧配置已有有效密钥时，只需补选部署方式。
 
 | 密钥 | 来源与用途 |
 | --- | --- |
-| `MAAS_API_KEY` | 从[蚂蚁数科控制台获取](https://maas.antdigital.com/docs/console/api-key)，供代理访问 MaaS。 |
-| `PROXY_API_KEY` | 自行生成的随机密钥，供 Claude Code 连接本地代理。不要复用 MaaS 密钥。 |
+| `MAAS_API_KEY` | 从[蚂蚁数科控制台获取](https://maas.antdigital.com/docs/console/api-key)，仅供代理调用 MaaS，不要填到客户端。 |
+| `PROXY_API_KEY` | 自行生成并保存的随机密钥，填入客户端的 `key` 或 `ANTHROPIC_AUTH_TOKEN`。 |
 
 脚本按**非空环境变量 → `app/config.json` → 终端询问**的顺序读取密钥。手动输入的值会以明文保存到仓库内的 `app/config.json`，权限为 `600`，已加入 `.gitignore`。环境变量只临时覆盖配置，不会自动保存。请勿分享该文件或把它发给模型。
 
 看到 `服务已启动：http://<监听地址>:6789` 表示代理已监听，不代表上游密钥或模型已验证。
 
-## 接入 Claude Code
+## 本机部署：接入 Claude Code
 
 在仓库根目录执行以下命令。将示例模型 `deepseek-v4.1-flash-1214` 替换为账号可用、支持流式输出和工具调用的模型 ID。代理原样转发模型名，不自动映射或回退。
 
@@ -46,15 +51,19 @@ claude
 
 ## 部署在服务器上远程使用
 
-代理默认只监听回环地址，其他机器无法访问。需要从其他机器连接时，在服务器上设置 `PROXY_BIND` 后启动，端口固定为 6789：
+**服务器端**：先在安全组和防火墙中将 TCP 6789 的来源限制为客户端出口 IP，再执行 `./start.sh`，首次选 `2`。确认启动提示为 `http://0.0.0.0:6789`。
+
+**本地电脑**：客户端的 `base_url` 或 `ANTHROPIC_BASE_URL` 使用服务器实际地址，不要填 `0.0.0.0` 或 `127.0.0.1`。客户端的 `key` 或 `ANTHROPIC_AUTH_TOKEN` 使用服务器上的 `PROXY_API_KEY`，不要复制整个配置文件。
+
+检查连通性时，将下方的 `服务器地址` 替换为实际 IP 或域名，在本地电脑执行：
 
 ```sh
-PROXY_BIND=0.0.0.0 ./start.sh
+curl --noproxy '*' -i http://服务器地址:6789/v1/models
 ```
 
-终端显示 `服务已启动：http://0.0.0.0:6789` 即已监听所有网卡。该设置只在本次启动生效，之后不带 `PROXY_BIND` 重启会恢复为只监听回环地址。在云平台安全组和系统防火墙中放行入方向 TCP 6789 后，按「接入 Claude Code」的步骤设置 `ANTHROPIC_BASE_URL=http://<服务器地址>:6789`，`ANTHROPIC_AUTH_TOKEN` 填服务器上的 `PROXY_API_KEY`。
+未携带密钥时返回 `401 本地代理密钥无效` 表示已连到代理，不代表上游已验证。若连接被拒，先在服务器执行 `lsof -nP -iTCP:6789 -sTCP:LISTEN`，确认不是只监听 `127.0.0.1`。
 
-**风险：** 代理只提供 HTTP，`PROXY_API_KEY` 和全部对话内容以明文经公网传输，能截取链路流量的人可以读取对话，并冒用密钥消耗 MaaS 额度。请在安全组中将来源限制为你自己的出口 IP，并及时更换曾在对话或截图中出现过的密钥。
+**安全提醒：** 代理只提供 HTTP。限制来源 IP 不能加密密钥和对话。公网使用请通过 HTTPS 反向代理或 SSH 隧道接入，避免直接发送明文密钥。已泄露的密钥请立即更换。
 
 ## 日常操作
 
@@ -63,6 +72,8 @@ PROXY_BIND=0.0.0.0 ./start.sh
 | 启动或重启 | `./start.sh` | 先编译，成功后停止旧实例并在后台启动新实例。编译失败不影响旧服务。 |
 | 停止 | `./stop.sh` | 核对端口和程序路径，无法确认是当前仓库的服务时拒绝停止。 |
 | 查看日志 | `tail -f antdigital2cc.log` | 查看本次运行的日志。重启会替换日志文件。 |
+
+切换部署方式时，将 `app/config.json` 中的 `PROXY_BIND` 改为 `127.0.0.1`（本机）或 `0.0.0.0`（服务器），再执行 `./start.sh`。非空环境变量 `PROXY_BIND` 只覆盖本次启动，不修改已保存的选择。非交互启动且两处都未设置时，仅监听本机，不保存默认值。
 
 更新密钥时，修改 `app/config.json` 中对应的值，再执行 `./start.sh`。如果改了 `PROXY_API_KEY`，请重新启动 Claude Code。
 
