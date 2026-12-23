@@ -1,0 +1,29 @@
+stop.sh
+  6ee53f8e2042ebd9 6
+start.sh
+  6ee53f8e2042ebd9 102-103
+README.md
+  6ee53f8e2042ebd9 3,22,47-58
+main.go
+  6ee53f8e2042ebd9 10,26-29,31
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.1.20",
+  "base_commit_sha": "9328dbf3d92ffacbe82c3bb6e96999a724cea8c2e2503cd05898a57ae0d97a78",
+  "prompts": {
+    "6ee53f8e2042ebd9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bdbeab2f-b141-42d0-ac08-3068e7ad789f",
+        "model": "glm-5.4"
+      },
+      "human_author": "TsinHzl <tsinhzl@icloud.com>",
+      "messages": [],
+      "total_additions": 23,
+      "total_deletions": 6,
+      "accepted_lines": 23,
+      "overriden_lines": 0
+    }
+  }
+}
